@@ -195,7 +195,7 @@ const INITIAL_COMPLAINTS = [
   { id:"WV-2025-1004", workerName:"Mohammed Irfan", phone:"+91 76543 21098", employer:"Swiggy", state:"delhi", violation:"Gig Platform Abuse", description:"Rating manipulation — my rating was dropped from 4.8 to 3.1 without any customer complaints shown.", filedAt: new Date(Date.now()-15*24*60*60*1000), status:"resolved", hrNotes:"Employer contacted. Platform reviewed rating logs.", govNotes:"Rating restored. Platform issued warning.", wagesStolen:0, anon:false },
 ];
 
-const N8N_WEBHOOK = "https://aaronanu.app.n8n.cloud/webhook-test/abc0bf07-a105-4b2c-aa38-433e11de3383";
+const N8N_WEBHOOK = "https://aaronanu.app.n8n.cloud/webhook/abc0bf07-a105-4b2c-aa38-433e11de3383";
 async function notifyWebhook(payload) {
   try { await fetch(N8N_WEBHOOK,{ method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) }); } catch(e){}
 }
