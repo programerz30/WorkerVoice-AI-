@@ -1213,93 +1213,99 @@ function ComplaintForm({ complaints, addComplaint, setPage, lang, langCode="EN" 
 }
 
   async function submit() {
-  setIsSubmitting(true);
-  const id = "WV-2025-" + (1200 + complaints.length + 1);
-  const filedAt = new Date().toISOString();
-  const deadlineEscalation = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    setIsSubmitting(true);
+    const id = "WV-2025-" + (1200 + complaints.length + 1);
+    const filedAt = new Date().toISOString();
+    const deadlineEscalation = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
 
-  // ── STEP 1: Send worker details to n8n as JSON to generate AI prompt ──
-  const payload = {
-    caseId: id,
-    workerName: anon ? "Anonymous" : workerName,
-    phone,
-    employer,
-    state,
-    violation: selectedViolation || "Wage Theft",
-    description: complaintText,
-    filedAt,
-    deadlineEscalation,
-    wagesStolen: stolen,
-    anon,
-    evidenceFileName: evidenceFileName || "",
-  };
+    // ── Send everything as multipart/form-data so n8n receives the PDF as
+    //    real binary (accessible via $binary.evidence on the Webhook node).
+    //    All text fields are appended as form fields alongside the file.
+    //    Do NOT set Content-Type manually — the browser adds the correct
+    //    multipart boundary automatically when body is a FormData object.
+    const formData = new FormData();
+    formData.append("caseId",              id);
+    formData.append("workerName",          anon ? "Anonymous" : workerName);
+    formData.append("phone",               phone);
+    formData.append("employer",            employer);
+    formData.append("state",               state);
+    formData.append("violation",           selectedViolation || "Wage Theft");
+    formData.append("description",         complaintText);
+    formData.append("filedAt",             filedAt);
+    formData.append("deadlineEscalation",  deadlineEscalation);
+    formData.append("wagesStolen",         String(stolen));
+    formData.append("anonymous",           String(anon));
+    formData.append("status",              "hr_review");
+    formData.append("hrNotes",             "");
+    formData.append("govNotes",            "");
+    formData.append("evidenceFileName",    evidenceFileName || "");
 
-  let generatedPrompt = "";
-  try {
-    console.log("📤 Sending to n8n:", JSON.stringify(payload));
-    const res = await fetch(N8N_WEBHOOK, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    console.log("📥 n8n response status:", res.status);
-    const rawText = await res.text();
-    console.log("📥 n8n raw response:", rawText);
-    if (res.ok && rawText) {
-      try {
-        const data = JSON.parse(rawText);
-        generatedPrompt =
-          data.prompt ||
-          data.output ||
-          data.message ||
-          data.text ||
-          data.result ||
-          (typeof data === "string" ? data : "");
-      } catch {
-        generatedPrompt = rawText;
-      }
+    // Attach the real binary file — n8n exposes this as $binary.evidence
+    if (evidenceFile) {
+      formData.append("evidence", evidenceFile, evidenceFileName || evidenceFile.name);
     }
-  } catch (e) {
-    console.error("❌ n8n webhook error:", e);
+
+    let generatedPrompt = "";
+    try {
+      const res = await fetch(N8N_WEBHOOK, {
+        method: "POST",
+        body: formData,
+        // ← NO Content-Type header here — let browser set multipart/form-data + boundary
+      });
+
+      console.log("📥 n8n status:", res.status);
+      const rawText = await res.text();
+      console.log("📥 n8n raw response:", rawText);
+
+      if (res.ok && rawText) {
+        try {
+          const data = JSON.parse(rawText);
+          generatedPrompt =
+            data.output      ||
+            data.prompt      ||
+            data.message     ||
+            data.text        ||
+            data.result      ||
+            data.response    ||
+            data.ai_response ||
+            (typeof data === "string" ? data : "");
+        } catch {
+          // n8n returned plain text
+          generatedPrompt = rawText;
+        }
+      }
+    } catch (e) {
+      console.error("❌ n8n webhook error:", e);
+      setVoiceError("Could not reach n8n — check the workflow is active.");
+    }
+
+    // Register complaint in local state
+    const complaint = {
+      id,
+      workerName: anon ? "Anonymous" : workerName,
+      phone,
+      employer,
+      state,
+      violation: selectedViolation || "Wage Theft",
+      description: complaintText,
+      filedAt: new Date(),
+      status: "hr_review",
+      hrNotes: "",
+      govNotes: "",
+      wagesStolen: stolen,
+      anon,
+    };
+    addComplaint(complaint);
+
+    setCaseId(id);
+    setAiPrompt(generatedPrompt);
+    setIsSubmitting(false);
+    setStep("success");
+
+    // Reset file states after submission
+    setEvidenceFile(null);
+    setEvidenceFileName("");
   }
-
-  // ── STEP 2: Show AI prompt to worker, then file complaint with HR ──
-  const complaint = {
-    id,
-    workerName: anon ? "Anonymous" : workerName,
-    phone,
-    employer,
-    state,
-    violation: selectedViolation || "Wage Theft",
-    description: complaintText,
-    filedAt: new Date(),
-    status: "hr_review",
-    hrNotes: "",
-    govNotes: "",
-    wagesStolen: stolen,
-    anon,
-  };
-
-  addComplaint(complaint);
-
-  // ── STEP 3: Notify HR via webhook that a new complaint has been filed ──
-  await notifyWebhook({
-    event: "new_complaint_filed",
-    ...complaint,
-    filedAt,
-    deadlineEscalation,
-    aiPromptGenerated: generatedPrompt ? true : false,
-  });
-
-  setCaseId(id);
-  setAiPrompt(generatedPrompt);
-  setIsSubmitting(false);
-  setStep("success");
-
-  // Reset file states after submission
-  setEvidenceFile(null);
-  setEvidenceFileName("");
-}
 
   if(step==="success") return (
     <div className="page"><div className="success-screen">
